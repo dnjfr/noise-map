@@ -36,23 +36,41 @@ POLL_INTERVAL = 1200  # 20 minutes
 # ─── Quota TomTom ───────────────────────────────────────────────────────────
 TOMTOM_MONTHLY_QUOTA = 200_000
 TILES_PER_CYCLE = 72
+QUOTA_RESET_DELAY_HOURS = 8
 
 _quota_requests = 0
 _quota_month = None
 _quota_exceeded = False
 
+_consecutive_quota_fail_cycles = 0
+QUOTA_FAIL_CONFIRM_CYCLES = 2      # nb de cycles consécutifs en échec avant de bloquer le mois
+QUOTA_RETRY_SAMPLE_SIZE = 8        # tuiles testées pour confirmer
+QUOTA_RETRY_DELAY_SECONDS = 30     # délai avant le re-test
+
 
 def _reset_quota_if_new_month(engine=None):
-    """Réinitialise le compteur de quota au changement de mois."""
+    """Réinitialise le compteur au changement de mois, avec un délai de sécurité
+    pour laisser le temps à TomTom de propager le reset sur toute son infra."""
     global _quota_requests, _quota_month, _quota_exceeded
-    current_month = datetime.now(timezone.utc).strftime("%Y-%m")
-    if _quota_month != current_month:
-        _quota_requests = 0
-        _quota_exceeded = False
-        _quota_month = current_month
-        logger.info(f"[Quota] Nouveau mois ({current_month}) — compteur réinitialisé")
-        if engine:
-            _persist_quota_status(engine)
+    now = datetime.now(timezone.utc)
+    current_month = now.strftime("%Y-%m")
+
+    if _quota_month == current_month:
+        return  # déjà à jour
+
+    if now.day == 1 and now.hour < QUOTA_RESET_DELAY_HOURS:
+        logger.info(
+            f"[Quota] Nouveau mois détecté mais reset différé jusqu'à "
+            f"{QUOTA_RESET_DELAY_HOURS}h UTC (actuellement {now.hour}h) — état précédent conservé"
+        )
+        return
+
+    _quota_requests = 0
+    _quota_exceeded = False
+    _quota_month = current_month
+    logger.info(f"[Quota] Nouveau mois ({current_month}) — compteur réinitialisé")
+    if engine:
+        _persist_quota_status(engine)
 
 
 def _mark_quota_exceeded(engine):
@@ -92,25 +110,55 @@ def _seconds_until_next_month() -> float:
 
 
 def _load_quota_from_db(engine):
-    """Restaure le compteur de quota depuis la DB (survit aux redémarrages)."""
     global _quota_requests, _quota_exceeded, _quota_month
     try:
         with engine.connect() as conn:
             row = conn.execute(text(
                 "SELECT quota_used, quota_exceeded, updated_at FROM service_status WHERE service_name = 'road-producer'"
             )).fetchone()
+            
             if row:
                 db_month = row[2].strftime("%Y-%m")
-                current_month = datetime.now(timezone.utc).strftime("%Y-%m")
+                now = datetime.now(timezone.utc)
+                current_month = now.strftime("%Y-%m")
+
                 if db_month == current_month:
                     _quota_requests = row[0]
                     _quota_exceeded = bool(row[1])
                     _quota_month = current_month
                     logger.info(f"[Quota] Restauré depuis DB : {_quota_requests:,}/{TOMTOM_MONTHLY_QUOTA:,}, exceeded={_quota_exceeded}")
+                    
+                elif now.day == 1 and now.hour < QUOTA_RESET_DELAY_HOURS:
+                    _quota_requests = row[0]
+                    _quota_exceeded = bool(row[1])
+                    _quota_month = db_month
+                    logger.info(
+                        f"[Quota] Nouveau mois mais reset différé jusqu'à {QUOTA_RESET_DELAY_HOURS}h UTC — "
+                        f"état du mois précédent conservé (exceeded={_quota_exceeded})"
+                    )
+                    
                 else:
                     logger.info(f"[Quota] Données DB du mois {db_month}, mois actuel {current_month} — compteur réinitialisé")
     except Exception as e:
         logger.warning(f"[Quota] Impossible de charger depuis DB: {e}")
+
+
+def _confirm_quota_exceeded(session: requests.Session, api_key: str) -> bool:
+    """Retente un petit échantillon de tuiles après un court délai, pour écarter
+    un faux positif (throttling transitoire, propagation de reset TomTom, etc.)."""
+    time.sleep(QUOTA_RETRY_DELAY_SECONDS)
+    sample = TOMTOM_FRANCE_TILES[:QUOTA_RETRY_SAMPLE_SIZE]
+    fail = 0
+    
+    for x, y in sample:
+        raw = fetch_tomtom_tile(session, api_key, TOMTOM_ZOOM, x, y)
+        if raw == "QUOTA_EXCEEDED":
+            fail += 1
+    
+    ratio = fail / len(sample)
+    logger.info(f"[Quota] Confirmation : {fail}/{len(sample)} tuiles en 403 lors du re-test")
+    
+    return ratio > 0.9
 
 
 # Filtrage géographique : ne garder que les segments en France métropolitaine + Corse.
@@ -373,6 +421,8 @@ def fetch_tomtom_tile(session: requests.Session, api_key: str, zoom: int, x: int
     try:
         r = session.get(url, timeout=30)
         if r.status_code == 403:
+            body_snippet = r.text[:300] if r.text else "<vide>"
+            logger.error(f"[TomTom] 403 sur tuile {zoom}/{x}/{y} — body: {body_snippet}")
             return "QUOTA_EXCEEDED"
         r.raise_for_status()
         return r.content
@@ -577,6 +627,7 @@ def poll_tomtom_and_publish(producer, engine, api_key, timestamp):
     total = 0
     forbidden_count = 0
     MAX_WORKERS = 10
+    
     with requests.Session() as session:
         with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
             futures = {
@@ -608,11 +659,29 @@ def poll_tomtom_and_publish(producer, engine, api_key, timestamp):
 
     # 403 sur la majorité des tuiles (>90%) = quota réellement dépassé
     if forbidden_count > TILES_PER_CYCLE * 0.9:
-        logger.warning(f"[Quota] {forbidden_count}/{TILES_PER_CYCLE} tuiles en 403 — quota probablement dépassé")
-        _mark_quota_exceeded(engine)
-        return -1
-    elif forbidden_count > 0:
-        logger.warning(f"[TomTom] {forbidden_count} tuile(s) en 403 (erreur passagère probable)")
+        logger.warning(
+            f"[Quota] {forbidden_count}/{TILES_PER_CYCLE} tuiles en 403 — "
+            f"vérification en cours avant de conclure à un dépassement réel"
+        )
+        with requests.Session() as confirm_session:
+            still_failing = _confirm_quota_exceeded(confirm_session, api_key)
+
+        if not still_failing:
+            logger.info("[Quota] Faux positif écarté — les tuiles répondent de nouveau, polling maintenu actif")
+            _consecutive_quota_fail_cycles = 0
+            return total
+
+        _consecutive_quota_fail_cycles += 1
+        logger.warning(
+            f"[Quota] Échec confirmé ({_consecutive_quota_fail_cycles}/{QUOTA_FAIL_CONFIRM_CYCLES} cycles consécutifs)"
+        )
+        if _consecutive_quota_fail_cycles >= QUOTA_FAIL_CONFIRM_CYCLES:
+            _mark_quota_exceeded(engine)
+            _consecutive_quota_fail_cycles = 0
+            return -1
+        return total
+
+    _consecutive_quota_fail_cycles = 0
 
     if total == 0:
         logger.warning("[TomTom] Aucun segment extrait sur les 72 tuiles")
