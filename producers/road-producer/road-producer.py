@@ -116,7 +116,6 @@ def _load_quota_from_db(engine):
             row = conn.execute(text(
                 "SELECT quota_used, quota_exceeded, updated_at FROM service_status WHERE service_name = 'road-producer'"
             )).fetchone()
-            
             if row:
                 db_month = row[2].strftime("%Y-%m")
                 now = datetime.now(timezone.utc)
@@ -127,10 +126,33 @@ def _load_quota_from_db(engine):
                     _quota_exceeded = bool(row[1])
                     _quota_month = current_month
                     logger.info(f"[Quota] Restauré depuis DB : {_quota_requests:,}/{TOMTOM_MONTHLY_QUOTA:,}, exceeded={_quota_exceeded}")
+                elif now.day == 1 and now.hour < QUOTA_RESET_DELAY_HOURS:
+                    _quota_requests = row[0]
+                    _quota_exceeded = bool(row[1])
+                    _quota_month = db_month
+                    logger.info(
+                        f"[Quota] Nouveau mois mais reset différé jusqu'à {QUOTA_RESET_DELAY_HOURS}h UTC — "
+                        f"état du mois précédent conservé (exceeded={_quota_exceeded})"
+                    )
                 else:
                     logger.info(f"[Quota] Données DB du mois {db_month}, mois actuel {current_month} — compteur réinitialisé")
     except Exception as e:
         logger.warning(f"[Quota] Impossible de charger depuis DB: {e}")
+
+
+def _confirm_quota_exceeded(session: requests.Session, api_key: str) -> bool:
+    """Retente un petit échantillon de tuiles après un court délai, pour écarter
+    un faux positif (throttling transitoire, propagation de reset TomTom, etc.)."""
+    time.sleep(QUOTA_RETRY_DELAY_SECONDS)
+    sample = TOMTOM_FRANCE_TILES[:QUOTA_RETRY_SAMPLE_SIZE]
+    fail = 0
+    for x, y in sample:
+        raw = fetch_tomtom_tile(session, api_key, TOMTOM_ZOOM, x, y)
+        if raw == "QUOTA_EXCEEDED":
+            fail += 1
+    ratio = fail / len(sample)
+    logger.info(f"[Quota] Confirmation : {fail}/{len(sample)} tuiles en 403 lors du re-test")
+    return ratio > 0.9
 
 
 # Filtrage géographique : ne garder que les segments en France métropolitaine + Corse.
@@ -705,7 +727,3 @@ def main():
     finally:
         producer.close()
         engine.dispose()
-
-
-if __name__ == "__main__":
-    main()
