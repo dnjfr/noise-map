@@ -1,19 +1,32 @@
 import React, { useState } from 'react'
 import type { Stats } from '../hooks/useStats'
 
+export interface ApiUnavailable {
+  aircraft: boolean
+  railway: boolean
+  road: boolean
+}
+
 interface Props {
   stats: Stats | null
+  unavailable: ApiUnavailable
 }
 
 /** Panneau de statistiques en 3 sections repliables (Aérien / Ferré / Routier).
- *  Affiche comptages et niveaux de bruit moyen/max depuis l'endpoint /api/stats. */
-export default React.memo(function StatsPanel({ stats }: Props) {
-  const hasStats = stats != null && typeof stats.aircraft_count === 'number'
+ *  Affiche comptages et niveaux de bruit moyen/max depuis l'endpoint /api/stats.
+ *  Si l'API d'un mode de transport est indisponible, ses lignes sont remplacées par un message. */
+export default React.memo(function StatsPanel({ stats, unavailable }: Props) {
   const isLoading = stats == null
 
   return (
     <div className="flex flex-col gap-1.5">
       <Section title="Aérien">
+        {unavailable.aircraft ? (
+          <SectionMessage text={API_UNAVAILABLE_MESSAGE} />
+        ) : stats?.aircraft_sources_unavailable ? (
+          <SectionMessage text="Sources de données aériennes indisponibles, en attente de rétablissement" />
+        ) : (
+          <>
         <StatRow
         label="Avions détectés"
         value={
@@ -44,8 +57,14 @@ export default React.memo(function StatsPanel({ stats }: Props) {
                 : '-'
         }
         />
+          </>
+        )}
       </Section>
       <Section title="Ferré">
+        {unavailable.railway ? (
+          <SectionMessage text={API_UNAVAILABLE_MESSAGE} />
+        ) : (
+          <>
         <StatRow
         label="Trains détectés"
         value={
@@ -76,14 +95,14 @@ export default React.memo(function StatsPanel({ stats }: Props) {
                 : '-'
         }
         />
+          </>
+        )}
       </Section>
       <Section title="Routier">
-        {stats?.road_quota_exceeded ? (
-          <div className="py-1.5">
-            <span className="text-slate-400 text-xs">
-              Quota TomTom mensuel gratuit dépassé, données routières non actualisées
-            </span>
-          </div>
+        {unavailable.road ? (
+          <SectionMessage text={API_UNAVAILABLE_MESSAGE} />
+        ) : stats?.road_quota_exceeded ? (
+          <SectionMessage text="Quota TomTom mensuel gratuit dépassé, données routières non actualisées" />
         ) : (
           <>
             <StatRow
@@ -139,6 +158,17 @@ function Section({ title, children }: { title: string; children: React.ReactNode
           {children}
         </div>
       )}
+    </div>
+  )
+}
+
+const API_UNAVAILABLE_MESSAGE = 'API actuellement indisponible'
+
+/** Message affiché à la place des lignes de stats (même style que les libellés de StatRow). */
+function SectionMessage({ text }: { text: string }) {
+  return (
+    <div className="py-1.5">
+      <span className="text-slate-400 text-xs">{text}</span>
     </div>
   )
 }

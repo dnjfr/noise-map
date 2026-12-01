@@ -36,7 +36,13 @@ export default function InfoModal({ onClose }: Props) {
         <div className="mb-4">
           <h3 className="text-slate-200 text-sm font-medium mb-2">Sources de données</h3>
           <ul className="space-y-1.5 text-sm">
-            <li className="text-slate-400"><span className="text-blue-400 font-medium">Aérien</span> - positions ADS-B via adsb.one</li>
+            <li className="text-slate-400">
+              <span className="text-blue-400 font-medium">Aérien</span> - positions ADS-B via{' '}
+              <a href="https://adsb.fi" target="_blank" rel="noopener noreferrer" className="text-slate-300 underline underline-offset-2 hover:text-white transition-colors">adsb.fi</a>
+              {' '}(réserve :{' '}
+              <a href="https://adsb.lol" target="_blank" rel="noopener noreferrer" className="text-slate-300 underline underline-offset-2 hover:text-white transition-colors">adsb.lol</a>
+              , licence ODbL)
+            </li>
             <li className="text-slate-400"><span className="text-orange-400 font-medium">Routier</span> - trafic autoroutier via TomTom</li>
             <li className="text-slate-400"><span className="text-green-400 font-medium">Ferroviaire</span> - GTFS-RT SNCF</li>
           </ul>

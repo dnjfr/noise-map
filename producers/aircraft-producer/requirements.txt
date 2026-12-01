@@ -1,3 +1,5 @@
 kafka-python
 requests
 python-dotenv
+sqlalchemy
+psycopg[binary]

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { perfFetch, perfJson, perfDone } from './perfLog'
+import { fetchWithTimeout, perfFetch, perfJson, perfDone } from './perfLog'
 
 const API_URL = import.meta.env.VITE_API_URL
 const UPDATE_INTERVAL = 3000
@@ -46,7 +46,8 @@ export function useAircraftsData(): AircraftsState {
     try {
       const res = isFirst
         ? await perfFetch('aircraft', `${API_URL}/api/aircrafts/positions`)
-        : await fetch(`${API_URL}/api/aircrafts/positions`)
+        : await fetchWithTimeout(`${API_URL}/api/aircrafts/positions`)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const result = isFirst ? await perfJson<any>('aircraft', res) : await res.json()
       if (isFirst) perfDone('aircraft', result.data?.length ?? 0, t0)
 

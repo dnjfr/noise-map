@@ -24,9 +24,19 @@ export default function App() {
   const { stats, apiError: statsError } = useStats()
   const { roadsData, apiError: roadsError } = useRoadsData()
   const { railwaysData, apiError: railwaysError } = useRailwaysData()
-  const { shapesData, refreshShapes, apiError: shapesError } = useRailwaysShapes()
+  const { shapesData, refreshShapes } = useRailwaysShapes()
 
-  const hasApiError = aircraftError || statsError || roadsError || railwaysError || shapesError
+  // Indisponibilité par mode de transport (si /api/stats tombe, aucune section n'a de données).
+  // Les shapes ferroviaires (rafraîchies toutes les 2 min) sont volontairement exclues :
+  // elles rendraient le message trop lent à apparaître/disparaître.
+  const apiUnavailable = useMemo(
+    () => ({
+      aircraft: aircraftError || statsError,
+      railway: railwaysError || statsError,
+      road: roadsError || statsError,
+    }),
+    [aircraftError, statsError, roadsError, railwaysError],
+  )
 
   // Refresh shapes dès qu'un trip inconnu apparaît (évite les 5 min de fallback ligne droite)
   useEffect(() => {
@@ -65,15 +75,10 @@ export default function App() {
 
   return (
     <div className="relative w-screen h-screen bg-slate-950">
-      {hasApiError && (
-        <div className="absolute top-0 left-0 right-0 z-[2000] bg-red-700/90 text-white text-sm text-center py-2 px-4 backdrop-blur-sm">
-          API inaccessible - Les données affichées peuvent ne plus être à jour
-        </div>
-      )}
       <NoiseMap aircraftsData={aircraftsData} roadsData={roadsData} railwaysData={railwayDataWithShapes} railwaysShapes={shapesData} showAircrafts={showAircraft} showRoads={showRoads} showRailways={showRailways} mapStyleKey={mapStyleKey} />
       <div className="absolute top-4 right-4 z-[1000] flex flex-col gap-3 w-72">
         <Header lastUpdate={lastUpdate} />
-        <StatsPanel stats={stats} />
+        <StatsPanel stats={stats} unavailable={apiUnavailable} />
       </div>
       <div className="absolute bottom-8 right-4 z-[1000]">
         <Legend />

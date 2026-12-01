@@ -513,7 +513,22 @@ def _fetch_aircraft_stats(db: Session, cutoff, zone_cutoff) -> dict:
         AircraftNoiseLevel.longitude
     ).order_by(desc("avg_noise")).limit(10).all()
 
+    # Statut écrit par l'aircraft-producer quand ni adsb.fi ni adsb.lol ne répondent.
+    # Un statut de plus de 5 min est ignoré (producer arrêté → pas de message bloqué).
+    sources_unavailable = False
+    try:
+        row = db.execute(text(
+            "SELECT quota_exceeded FROM service_status "
+            "WHERE service_name = 'aircraft-producer' AND updated_at > NOW() - INTERVAL '5 minutes'"
+        )).fetchone()
+        if row:
+            sources_unavailable = bool(row[0])
+    except Exception:
+        # Remet la session dans un état propre pour les requêtes ferroviaires/routières qui suivent
+        db.rollback()
+
     return {
+        "aircraft_sources_unavailable": sources_unavailable,
         "aircraft_count": count or 0,
         "aircraft_avg_noise_db": float(noise.avg_noise) if noise and noise.avg_noise else 0.0,
         "aircraft_max_noise_db": float(noise.max_noise) if noise and noise.max_noise else 0.0,

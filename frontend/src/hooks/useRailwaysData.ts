@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { perfFetch, perfJson, perfDone } from './perfLog'
+import { fetchWithTimeout, perfFetch, perfJson, perfDone } from './perfLog'
 
 const API_URL = import.meta.env.VITE_API_URL
 const POLL_INTERVAL = 30000
@@ -41,7 +41,7 @@ export function useRailwaysData(): { railwaysData: Train[]; lastUpdate: Date | n
     try {
       const response = isFirst
         ? await perfFetch('railway-current', `${API_URL}/api/railways/positions`)
-        : await fetch(`${API_URL}/api/railways/positions`)
+        : await fetchWithTimeout(`${API_URL}/api/railways/positions`)
       if (!response.ok) {
         consecutiveErrorsRef.current++
         if (consecutiveErrorsRef.current >= 2) setApiError(true)

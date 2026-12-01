@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { perfFetch, perfJson, perfDone } from './perfLog'
+import { fetchWithTimeout, perfFetch, perfJson, perfDone } from './perfLog'
 
 const API_URL = import.meta.env.VITE_API_URL
 const FAST_INTERVAL = 3000   // 3s pendant le chargement initial
@@ -40,7 +40,7 @@ export function useRoadsData(): { roadsData: RoadsSegment[]; lastUpdate: Date | 
     try {
       const response = isFirst
         ? await perfFetch('road', `${API_URL}/api/roads/segments_noise`)
-        : await fetch(`${API_URL}/api/roads/segments_noise`)
+        : await fetchWithTimeout(`${API_URL}/api/roads/segments_noise`)
       if (!response.ok) {
         consecutiveErrorsRef.current++
         if (consecutiveErrorsRef.current >= 2) setApiError(true)

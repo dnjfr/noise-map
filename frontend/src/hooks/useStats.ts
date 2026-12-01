@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { fetchWithTimeout } from './perfLog'
 
 const API_URL = import.meta.env.VITE_API_URL
 const UPDATE_INTERVAL = 5000
 
 export interface Stats {
+  aircraft_sources_unavailable: boolean
   aircraft_count: number
   aircraft_avg_noise_db: number
   aircraft_max_noise_db: number
@@ -23,7 +25,7 @@ export function useStats(): { stats: Stats | null; apiError: boolean } {
 
   const fetchStats = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/api/stats`)
+      const res = await fetchWithTimeout(`${API_URL}/api/stats`)
       if (!res.ok) {
         consecutiveErrorsRef.current++
         if (consecutiveErrorsRef.current >= 2) setApiError(true)
@@ -35,6 +37,7 @@ export function useStats(): { stats: Stats | null; apiError: boolean } {
       setStats(prev => {
         if (
           prev != null &&
+          data.aircraft_sources_unavailable === prev.aircraft_sources_unavailable &&
           data.aircraft_count === prev.aircraft_count &&
           data.aircraft_avg_noise_db === prev.aircraft_avg_noise_db &&
           data.aircraft_max_noise_db === prev.aircraft_max_noise_db &&

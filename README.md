@@ -32,7 +32,7 @@ https://www.cartedubruit.com
 </p>
 
 Trois flux parallèles :
-- **Aérien** (`aircraft-producer` / `aircraft-processor`) : positions ADS-B via airplanes.live, calcul bruit en grille 0.1°
+- **Aérien** (`aircraft-producer` / `aircraft-processor`) : positions ADS-B via [adsb.fi](https://adsb.fi) (réserve automatique : [adsb.lol](https://adsb.lol)), calcul bruit en grille 0.1°
 - **Routier** (`road-producer` / `road-processor`) : trafic TomTom par segments autoroutiers, calcul bruit routier
 - **Ferroviaire** (`railway-producer` / `railway-processor`) : positions GTFS-RT SNCF, calcul bruit ferroviaire
 
@@ -332,6 +332,14 @@ MIN_ZOOM = 6
 MAX_ZOOM = 10
 ```
 
+### Fréquence de récupération des données ADS-B
+Les 2 zones couvrant la France sont interrogées à tour de rôle, une zone toutes les 10 secondes (chaque zone est donc rafraîchie toutes les 20 secondes). Pour modifier la fréquence, éditer `ROTATION_DELAY` du service `aircraft-producer` dans `docker-compose.yml` :
+```yaml
+ROTATION_DELAY: 10
+```
+
+La source principale est **adsb.fi**. Si elle échoue (erreur, timeout, `429`, `403`), elle est mise en pause (durée du `Retry-After` pour un `429`, 5 min pour un `403`, 30 s sinon) et **adsb.lol** prend le relais. adsb.fi est retesté automatiquement à la fin de chaque pause et redevient la source utilisée dès qu'il répond. Si aucune des deux sources ne répond pendant plus de 60 secondes, le statut est enregistré dans la table `service_status` et le frontend affiche « Sources de données aériennes indisponibles, en attente de rétablissement » dans le panneau Aérien.
+
 ### Fréquence de récupération des données via l'API TomTom
 Par défaut, les données sont récupérées sur TomTom toutes les 5 minutes. Pour modifier la fréquence, éditer `POLL_INTERVAL` dans le `road-producer` :
 ```python
@@ -466,7 +474,8 @@ make assign-shapes
 
 ### Sources de données
 
-- **ADS-B One via Airplanes.live** : agrégateur communautaire de récepteurs ADS-B, limité à 1 requête par seconde, mais la couverture dépend de la densité des récepteurs bénévoles - zones rurales ou en altitude potentiellement sous-représentées.
+- **adsb.fi** (source principale) : agrégateur communautaire de récepteurs ADS-B, limité à 1 requête par seconde, réservé à un usage personnel et non commercial. La couverture dépend de la densité des récepteurs bénévoles - zones rurales ou en altitude potentiellement sous-représentées.
+- **adsb.lol** (réserve) : même type d'agrégateur, mais limité à 500 requêtes par jour et par IP sans clé API. Il ne peut donc remplacer adsb.fi que pendant environ 1h20 par jour à la cadence actuelle.
 - **TomTom** : couverture limitée aux tronçons autoroutiers et voies rapides (`motorway` / `trunk`). Les routes secondaires, départementales et urbaines ne sont pas incluses.
 - **GTFS-RT SNCF de transport.data.gouv.fr** : données officielles SNCF, mises à jour quotidiennement à 18h. Les perturbations de dernière minute (suppression de train, changement de voie) peuvent ne pas être reflétées immédiatement.
 
@@ -558,7 +567,7 @@ atténuation distance  = -10·log10(d / 25)     - propagation cylindrique depuis
 
 Ce projet est distribué sous licence [MIT](LICENSE).
 
-Les données utilisées sont soumises à leurs licences respectives : SNCF GTFS ([Licence Ouverte v2](https://www.etalab.gouv.fr/licence-ouverte-open-licence)), OpenStreetMap ([ODbL](https://opendatacommons.org/licenses/odbl/)), EASA MAdB (usage académique/recherche).
+Les données utilisées sont soumises à leurs licences respectives : SNCF GTFS ([Licence Ouverte v2](https://www.etalab.gouv.fr/licence-ouverte-open-licence)), OpenStreetMap ([ODbL](https://opendatacommons.org/licenses/odbl/)), EASA MAdB (usage académique/recherche), [adsb.fi](https://adsb.fi) ([conditions d'utilisation](https://github.com/adsbfi/opendata) : usage personnel et non commercial, citation obligatoire), [adsb.lol](https://adsb.lol) ([ODbL](https://opendatacommons.org/licenses/odbl/)).
 
 ---
 

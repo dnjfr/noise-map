@@ -76,7 +76,8 @@ services:
     ports:
       - "5050:80"
 
-  # Producer Python qui récupère les données adsb.one et les envoie à Kafka
+  # Producer Python qui récupère les données ADS-B (adsb.fi, réserve adsb.lol) et les envoie à Kafka.
+  # Accès TimescaleDB uniquement pour publier le statut des sources (table service_status).
   aircraft-producer:
     build:
       context: ./producers/aircraft-producer
@@ -85,9 +86,16 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
+      timescaledb:
+        condition: service_started
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       ROTATION_DELAY: 10
+      TIMESCALE_HOST: $TIMESCALE_HOST
+      TIMESCALE_PORT: $TIMESCALE_PORT
+      TIMESCALE_NAME: $TIMESCALE_NAME
+      TIMESCALE_USER: $TIMESCALE_USER
+      TIMESCALE_PASSWORD: $TIMESCALE_PASSWORD
     mem_limit: 128m
     memswap_limit: 128m
     restart: unless-stopped
